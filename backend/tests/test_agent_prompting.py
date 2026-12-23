@@ -1,5 +1,7 @@
+import time
 from pathlib import Path
 
+from app import agent
 from app.agent import (
     _build_fresh_prompt,
     _build_resumed_prompt,
@@ -92,6 +94,27 @@ def test_over_budget_build_shortens_gear_and_notes_but_never_skills_or_passives(
     assert "to Maximum Life" not in tiny
 
 
+def test_a_resumed_chat_learns_the_source_rule_of_the_window_it_goes_on_in():
+    # Started in the overlay ("no Mobalytics"), continued in the main app, and the other way round
+    full = _build_resumed_prompt("guide?", context_changed=True, sources_mode="full")
+    wiki = _build_resumed_prompt("guide?", context_changed=True, sources_mode="wiki_only")
+    assert "also search `site:mobalytics.gg" in full and "Do NOT search mobalytics.gg" not in full
+    assert "Do NOT search mobalytics.gg" in wiki
+
+
+def test_prompt_names_the_day_and_the_league_from_the_trade_data(monkeypatch, tmp_path):
+    from app.tools import trade
+
+    leagues = [{"id": "Next League", "realm": "poe2"}, {"id": "Standard", "realm": "poe2"}]
+    monkeypatch.setattr(trade, "_data_cache", {"leagues": (0.0, leagues)})
+    prompt = agent._build_system_prompt("full")
+    assert f"Today is {time.strftime('%Y-%m-%d')}. The current trade league is Next League." in prompt
+    # Nothing cached yet: the date alone, no guess and no download
+    monkeypatch.setattr(trade, "_data_cache", {})
+    monkeypatch.setattr(trade, "DATA_CACHE_PATH", tmp_path / "none.json")
+    assert "trade league is" not in agent._today_line()
+
+
 def test_resumed_prompt_is_lightweight_unless_context_changed():
     build = _make_huge_build()
     mem = {"class_name": "Ranger", "ascendancy": "Deadeye"}
@@ -99,6 +122,7 @@ def test_resumed_prompt_is_lightweight_unless_context_changed():
     unchanged = _build_resumed_prompt(
         "Peki quiver ne alayım?",
         context_changed=False,
+        sources_mode="full",
         character_memory=mem,
         loaded_build=build,
     )
@@ -109,13 +133,14 @@ def test_resumed_prompt_is_lightweight_unless_context_changed():
 
     # PoB2's numbers always go along: a CLI that summarized the chat may have lost some of them
     build["pob_stats"] = {"defence": {"life": 719}, "resistances": {"fire": 13, "lightning": 29}}
-    with_stats = _build_resumed_prompt("Direnç mi can mı?", context_changed=False, loaded_build=build)
+    with_stats = _build_resumed_prompt("Direnç mi can mı?", context_changed=False, sources_mode="full", loaded_build=build)
     assert "Fire: 13% | Lightning: 29%" in with_stats and "Life: 719" in with_stats
     assert "Mirror Tier Item" not in with_stats
 
     changed = _build_resumed_prompt(
         "PoB2 güncelledim, şimdi bak.",
         context_changed=True,
+        sources_mode="full",
         character_memory=mem,
         loaded_build=build,
     )

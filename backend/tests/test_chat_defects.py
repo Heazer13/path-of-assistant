@@ -282,7 +282,8 @@ def test_malformed_trade_urls_are_detected_and_tool_urls_are_not():
     assert agent._malformed_trade_urls("https://www.pathofexile.com/trade2/search/poe2/Standard/AbCd12") == []
 
 
-def test_answer_with_a_retyped_trade_link_gets_a_note_and_no_citation_for_it(store):
+def test_answer_with_a_retyped_trade_link_gets_a_note_and_no_citation_for_it(store, monkeypatch):
+    monkeypatch.setattr(agent, "ui_language", lambda: "en")
     sid = store.create_session()["id"]
     answer = f"Buy this: [bad]({BAD_URL}) or [good]({GOOD_URL})"
     script = [
@@ -297,6 +298,7 @@ def test_answer_with_a_retyped_trade_link_gets_a_note_and_no_citation_for_it(sto
     # the saved message is what the user saw
     assert store.get_messages(sid)[-1]["content"] == text.strip()
 
+    monkeypatch.setattr(agent, "ui_language", lambda: "tr")
     events = _chat("ucuz bir yay bul bana lütfen", session_id=sid, script=script)
     assert "ticaret bağlantı" in "".join(e["text"] for e in events if e["type"] == "token")
 

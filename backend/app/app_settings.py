@@ -124,11 +124,16 @@ def _cli_changes(patch: SettingsPatch) -> dict[str, Any]:
     return changes
 
 
+def ui_language() -> str:
+    """The language chosen for the app's interface."""
+    saved = _read(trade_price.SETTINGS_FILE).get(UI_LANGUAGE_KEY)
+    return saved if saved in get_args(UiLanguage) else "en"
+
+
 def current_settings() -> dict[str, Any]:
     status = trade_price.price_check_status()
     saved = _read(trade_price.SETTINGS_FILE)
     open_in_app_window = saved.get(OPEN_IN_APP_WINDOW_KEY)
-    ui_language = saved.get(UI_LANGUAGE_KEY)
     settings = get_settings()
     return {
         "trade_price_check": {
@@ -149,7 +154,7 @@ def current_settings() -> dict[str, Any]:
             ],
         },
         "open_in_app_window": open_in_app_window if isinstance(open_in_app_window, bool) else True,
-        "ui_language": ui_language if ui_language in get_args(UiLanguage) else "en",
+        "ui_language": ui_language(),
     }
 
 

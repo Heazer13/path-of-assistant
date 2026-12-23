@@ -1,3 +1,5 @@
+import { serverText, translate } from "./translate";
+
 export type ModelMode = "auto" | "fast" | "deep";
 export type SourcesMode = "wiki_only" | "full";
 
@@ -859,9 +861,10 @@ export function askAboutComparison(comparison: OverlayComparisonResult): {
   prompt: string;
   element: AttachedBuildElement;
 } {
-  const name = comparison.candidate.name || comparison.candidate.base_type || "this item";
+  const name = comparison.candidate.name || comparison.candidate.base_type || comparison.matched_slot_label;
   return {
-    prompt: `Should I swap in "${name}" for my ${comparison.matched_slot_label}? Summary: ${comparison.summary}. Give a concise 3-bullet verdict considering my PoB2 build and resistance caps.`,
+    // In the UI language, as the answer follows the question's. The numbers are in the attachment.
+    prompt: translate("chat.q_swap", { name, slot: serverText(comparison.matched_slot_label) }),
     element: comparisonElement(comparison),
   };
 }

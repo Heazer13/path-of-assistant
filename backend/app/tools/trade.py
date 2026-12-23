@@ -725,6 +725,13 @@ def pick_default_league(leagues_data: list[dict[str, Any]]) -> str:
     return "Standard"
 
 
+def cached_league() -> str:
+    """The current league from trade data already on this computer, '' if there is none. Never fetches."""
+    entry = _data_cache.get("leagues") or _read_disk_cache(DATA_CACHE_PATH)[0].get("leagues")
+    league = pick_default_league(entry[1]) if entry else "Standard"
+    return "" if league == "Standard" else league
+
+
 def _num(value: Any) -> Any:
     """Keep URLs tidy: 12.0 -> 12."""
     if isinstance(value, float) and value.is_integer():

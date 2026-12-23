@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from typing import get_args
 from unittest.mock import patch
 
 import pytest
 
 import app.agent as agent
+from app.app_settings import UiLanguage
 from app.config import Settings
 
 QUOTA_MSG = (
@@ -145,96 +147,22 @@ def test_prompt_uses_each_clis_own_tool_names():
     assert "{" not in agent._build_system_prompt("wiki_only", "goose").split("poe2_tool.py")[0][-5:]
 
 
-def test_turkish_message_gets_explicit_turkish_reply_instruction():
-    for text in ("güç sınavı diye bi şey açıldı o ne", "bu ne ne secicem", "Lightning Arrow mi iyi bi de ne alayim"):
-        assert agent._looks_turkish(text), text
-    for text in ("What does Lightning Arrow do?", "Is this bow an upgrade for my build?"):
-        assert not agent._looks_turkish(text), text
-
-    fresh = agent._build_fresh_prompt(
-        [{"role": "user", "content": "güç sınavı diye bi şey açıldı o ne"}], "wiki_only", provider="claude"
-    )
-    assert fresh.rstrip().endswith(
-        "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-    )
-    assert "Write your entire answer in Turkish" in fresh
-    resumed = agent._build_resumed_prompt("bu silah iyi mi", context_changed=False)
-    assert "Write your entire answer in Turkish" in resumed.split("bu silah iyi mi")[-1]
-    english = agent._build_fresh_prompt([{"role": "user", "content": "What is Lightning Arrow?"}], "wiki_only")
-    assert "Turkish." not in english.split("LATEST USER MESSAGE")[-1]
+def test_the_model_judges_the_answer_language_and_the_message_does_not_change_the_directive(monkeypatch):
+    """German 'für' was once taken for Turkish: no guess about the language may reach the prompt."""
+    monkeypatch.setattr(agent, "ui_language", lambda: "en")
+    directive = agent._language_directive()
+    for text in ("Kannst du mir gute neue Dagger für ca. 30 ex rausuchen?", "bu yay iyi mi", "このヘルメットは強いですか？"):
+        fresh = agent._build_fresh_prompt([{"role": "user", "content": text}], "wiki_only", provider="claude")
+        resumed = agent._build_resumed_prompt(text, context_changed=False, sources_mode="full")
+        assert fresh.endswith(directive) and resumed.endswith(directive)
+        assert "Turkish" not in fresh.split("## LATEST USER MESSAGE")[-1]
 
 
-def test_spanish_message_gets_explicit_spanish_reply_instruction():
-    for text in ("¿cómo mejoro mi armadura con esta arma?", "no sé qué pasiva tomar, gracias", "¿Qué casco me conviene para mi build?"):
-        assert agent._looks_spanish(text), text
-    for text in ("What does Lightning Arrow do?", "Is this bow an upgrade for my build?", "bu build icin ne alayim"):
-        assert not agent._looks_spanish(text), text
-
-    fresh = agent._build_fresh_prompt(
-        [{"role": "user", "content": "¿cómo mejoro mi armadura con esta arma?"}], "wiki_only", provider="claude"
-    )
-    assert "Write your entire answer in Spanish" in fresh
-    # A single English loanword accent is not Spanish ('café', 'résumé')
-    assert not agent._looks_spanish("is the café item good for my build?")
-    # Unaccented 'item' in English or Turkish must not count as a Spanish word
-    assert not agent._looks_spanish("check this item for vida")
-    assert not agent._looks_spanish("bu item iyi mi, arco gibi")
-    assert agent._looks_spanish("este ítem tiene buena vida")
-    # Turkish still wins its own directive when the message is Turkish
-    assert not agent._looks_spanish("bu yay iyi mi, ne alayım")
-    assert "Turkish" in agent._language_directive("bu yay iyi mi, ne alayım")
-    assert "Spanish" in agent._language_directive("¿cómo mejoro mi armadura con esta arma?")
+def test_ui_language_answers_a_message_without_words_and_words_the_apps_own_note(monkeypatch):
+    assert set(agent._UI_LANGUAGE_NAMES) == set(agent._MALFORMED_TRADE_LINK_NOTES) == set(get_args(UiLanguage))
+    monkeypatch.setattr(agent, "ui_language", lambda: "de")
+    assert "answer in German" in agent._language_directive()
+    for lang in agent._MALFORMED_TRADE_LINK_NOTES:
+        assert "2" in agent._malformed_trade_link_note(2, lang)
 
 
-def test_language_directive_chinese_and_not_japanese():
-    assert agent._looks_chinese("這個頭盔適合我的流派嗎？") is True
-    assert agent._looks_chinese("这个头盔适合我的流派吗？") is True
-    assert agent._looks_chinese("このヘルメットは強いですか？") is False
-    assert agent._looks_chinese("is this helmet good?") is False
-    directive = agent._language_directive("這個頭盔適合我的流派嗎？")
-    assert "Chinese" in directive
-    assert "official PoE 2" in directive
-
-
-def test_language_directive_japanese_french_and_portuguese():
-    assert agent._looks_japanese("このヘルメットは強いですか？") is True
-    assert "Japanese" in agent._language_directive("このヘルメットは強いですか？")
-
-    assert agent._looks_french("Bonjour, quel casque est meilleur pour mon build ?") is True
-    assert agent._looks_french("Is this helmet good for my build?") is False
-    assert "French" in agent._language_directive("Comment améliorer mon armure et mes dégâts ?")
-
-    assert agent._looks_portuguese("Como melhorar a evasão e vida da minha build?") is True
-    assert agent._looks_portuguese("Qual o melhor elmo para minha build?") is True
-    assert agent._looks_portuguese("Is this helmet good for my build?") is False
-    assert "Portuguese" in agent._language_directive("Como melhorar a evasão e vida da minha build?")
-    assert "Portuguese" in agent._language_directive("Qual o melhor elmo para minha build?")
-    # Spanish still routes to Spanish, Turkish still routes to Turkish
-    assert "Spanish" in agent._language_directive("¿cómo mejoro mi armadura con esta arma?")
-    assert "Turkish" in agent._language_directive("güç sınavı diye bi şey açıldı o ne")
-
-
-def test_language_directive_korean():
-    question = "이 투구가 내 빌드에 좋아?"
-    assert "Write your entire answer in Korean" in agent._language_directive(question)
-    assert "official PoE 2" in agent._language_directive(question)
-    assert "Korean" in agent._language_directive("ㅇㅇ")  # chat shorthand is typed in single letters
-    # A Chinese character inside Korean text does not make it Chinese
-    assert "Korean" in agent._language_directive("이 활의 物理 피해는?")
-    for other, text in (
-        ("Japanese", "このヘルメットは強いですか？"),
-        ("Chinese", "這個頭盔適合我的流派嗎？"),
-        ("Turkish", "bu yay iyi mi, ne alayım"),
-    ):
-        assert other in agent._language_directive(text)
-    assert "Korean" not in agent._language_directive("Is this helmet good for my build?")
-
-
-def test_korean_item_under_another_language_follows_the_rule_of_the_other_scripts():
-    """The directive reads the whole message, item included, exactly as for Japanese and Chinese copies."""
-    for language, item in (
-        ("Japanese", "アイテムクラス：指輪\nレアリティ：レア"),
-        ("Chinese", "物品種類：戒指\n稀有度：稀有"),
-        ("Korean", "아이템 종류: 반지\n아이템 희귀도: 희귀"),
-    ):
-        assert f"wrote in {language}" in agent._language_directive(f"Is this any good?\n{item}")

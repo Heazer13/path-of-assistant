@@ -571,7 +571,7 @@ def _refusal(link: dict[str, Any], data: dict[str, Any]) -> dict[str, Any] | Non
             "message": (
                 "No price check was sent because these filters could not be matched: "
                 + "; ".join(link["unresolved"])
-                + ". Use English PoE 2 names and mod text (exact lines from the Turkish client also work) and try again."
+                + ". Use English PoE 2 names and mod text (exact lines from the game client work in any client language) and try again."
                 + hint
             ),
         }

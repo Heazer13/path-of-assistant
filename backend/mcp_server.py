@@ -160,7 +160,7 @@ mcp = _MCPServer(
     instructions=(
         "Deterministic Path of Exile 2 (PoE 2) build and mechanics server. Every tool is read-only except "
         "`poe2_equip_compared`. Tool groups: "
-        "(1) Offline v1.0 Passive Skill Tree (5,422 nodes): `poe2_tree_search` (discover nodes/ascendancies), "
+        "(1) Offline v1.0 Passive Skill Tree: `poe2_tree_search` (discover nodes/ascendancies), "
         "`poe2_tree_nearby` (explore clusters within N hops), `poe2_tree_path` (exact BFS route cost and summed stats). "
         "(2) Live poe2wiki.net API (12h cache): `poe2_query_items` and `poe2_query_skills` (structured Cargo queries), "
         "`poe2_wiki_search` (full-text mechanics/articles), `poe2_wiki_page` (full Markdown for an exact title). "
@@ -185,7 +185,7 @@ mcp = _MCPServer(
 @mcp.tool(
     title="Search PoE 2 Passive Skill Tree",
     description=(
-        "Search the offline PoE 2 v1.0 Passive Skill Tree (5,422 nodes) by name, stat text, tier, class origin, or ascendancy.\n"
+        "Search the offline PoE 2 v1.0 Passive Skill Tree by name, stat text, tier, class origin, or ascendancy.\n"
         "Use when: discovering exact passive node names, inspecting Ascendancy nodes, or ranking candidates by point distance from a class start. "
         "Use `poe2_tree_path` for multi-node routing cost or `poe2_tree_nearby` for nodes within N hops of an anchor.\n"
         "Behavior: Read-only, offline, deterministic. Returns `tree_version`, `total_matches`, and `results` "
@@ -853,8 +853,8 @@ class TradeStat(BaseModel):
             "exact stat ID like 'explicit.stat_3299347043'. The number is read where the stat has its '#'. "
             "Shorthand ('fire res 30', 'life 80') is used only when it can mean a single stat; otherwise the mod is left "
             "out and `stat_candidates` lists what it could be. "
-            "Exact lines from the Turkish client ('Maksimum cana +60') are also translated with the game's own text; "
-            "translate any other language to English PoE 2 terms first."
+            "Exact lines from the game client in another language ('Maksimum cana +60') are also translated with the game's own text; "
+            "translate anything else to English PoE 2 terms first."
         ),
     )
     min: float | None = Field(

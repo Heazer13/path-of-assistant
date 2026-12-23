@@ -961,25 +961,25 @@ export default function ChatInterface() {
     const buildAttached = currentAttached.filter(
       (e) => e.data?.source !== "pasted_item" && e.data?.source !== "overlay_compare"
     );
-    const attachedNames = buildAttached.map((e) => `${e.name} (${e.subtitle})`).join(", ");
+    const attachedNames = buildAttached.map((e) => `${e.name} (${shownSubtitle(e.subtitle)})`).join(", ");
 
     let content = rawContent;
     if (!content) {
       if (pastedAttached.length > 0 && buildAttached.length === 0) {
         content =
           pastedAttached.length >= 2
-            ? "Compare these Path of Exile 2 items and tell me which one is better for my build."
-            : "Analyze this Path of Exile 2 item and compare it against my build.";
+            ? t("chat.q_compare_items")
+            : t("chat.q_analyze_item");
       } else if (buildAttached.length > 0) {
-        content = `Why is ${attachedNames} used in this build, how does it synergize with the rest of the setup, and what are good budget or endgame alternatives?`;
+        content = t("chat.q_why_used", { names: attachedNames });
       } else if (currentImages.length > 0) {
-        content = "Analyze the attached screenshot(s) and help with what you see.";
+        content = t("chat.q_screenshot");
       }
     }
 
     const displayContent =
       buildAttached.length > 0 && rawContent && pastedAttached.length === 0
-        ? `[Selected: ${attachedNames}]\n${rawContent}`
+        ? `[${t("chat.selected", { names: attachedNames })}]\n${rawContent}`
         : content;
 
     let sid = activeSessionId;

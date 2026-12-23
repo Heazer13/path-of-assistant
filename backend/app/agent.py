@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from app.app_settings import ui_language
 from app.config import get_settings
 from app.item_compare import apply_english_metrics, character_unavailable, infer_candidate_slots
 from app.item_parser import (
@@ -36,6 +37,7 @@ from app.passive_respec import MAX_POINTS, take_chat_result
 from app.passive_tree import get_passive_tree
 from app.pob_parser import passives_in_use, weapon_set_node_ids
 from app.sessions import session_store
+from app.tools.trade import cached_league
 
 logger = logging.getLogger(__name__)
 
@@ -82,11 +84,13 @@ _NO_WORKING_NOTES = (
 
 BASE_SYSTEM_PROMPT = """You are an expert Path of Exile 2 (PoE 2) build strategist, mechanics specialist, and gear advisor.
 
+{today}
+
 ## Your Live PoE 2 Tools (Use Them Autonomously!)
 You have FULL multi-turn tool access — NEVER guess or say "I don't have data" without searching first!
 
 1. **Deterministic PoE 2 Local CLI (`{shell_tool}`)** — working directory is already `backend/`. Run with `{python_exe} scripts/poe2_tool.py ...`:
-   - `tree-search --query "<keywords>" [--type keystone|notable|ascendancy|all] [--class-origin Ranger]` → Search all 5,422 PoE 2 v1.0 passive nodes with exact stats & point distance.
+   - `tree-search --query "<keywords>" [--type keystone|notable|ascendancy|all] [--class-origin Ranger]` → Search every PoE 2 passive node with its exact stats; with `--class-origin` also the points from that class's start.
    - `tree-path --allocated "<id,id,...>" --targets "<Node1>" "<Node2>"` → Exact shortest route from the character's allocated tree: `new_points` (points still to spend) and `path`, the ordered list of nodes to take next (id, name, type, stats). For `--allocated` copy the `Allocated node ids` line of the LOADED BUILD CONTEXT as it is. Only without a loaded build use `--start <ClassOrNode>` instead (cost from the class start, `total_passive_points`, same ordered `path`).
    - `tree-nearby --allocated "<id,id,...>" --max-distance 8 [--filter "<stat>"]` → Closest Keystones & Notables the character has NOT allocated, with the new points each needs (`distance_points`). Use it, then `tree-path`, for "where do my next N points go". Without a loaded build: `--anchor <ClassOrNode>`.
    - `wiki-search "<english query>"` / `wiki-page "<exact title>"` → Official `poe2wiki.net` MediaWiki API (preserves stat tables!).
@@ -100,19 +104,20 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - `trade-price <same filters as trade-link>` → Live price check on the trade site (opt-in, off by default): `summary`, `cheapest_price` (the cheapest listing, in its own currency), `price` (median asking price among the ~20 cheapest listings; not a market price), `reliability`, `cheapest` listings and the same `url`. Use it when the user asks what something costs or is worth. If it returns `error: price_check_disabled`, the user has not turned the feature on: do NOT call it again and do NOT state or guess a price; tell the user in their language that the live price check is off, that it uses the trade site's undocumented API, is not approved by Grinding Gear Games and is at the user's own risk, and that they can turn it on themselves with the "Live price check" switch in the app's Settings (the choice is saved). That switch is the only way you mention: say nothing about configuration files or environment variables even though the tool's `message` lists them, and do NOT offer to turn it on or to change any file or setting yourself. Then run `trade-link` with the same filters and give that `url` so they can look at the prices themselves. When it does return a price, mention its `disclosure` once per conversation, and pass on the caveats in `summary` whenever `reliability.low_confidence`, `reliability.partial` or `reliability.mixed_currency` is true. If it returns `error: rate_limited`, tell the user its `message` ("try again in N seconds/minutes") and give the `url`; do NOT call it again in this turn. If it returns `error: fuzzy_filters`, a mod was only matched approximately: call it once more with the exact mod text from its `fuzzy` list if one clearly is what the user meant, otherwise ask the user which mod they mean; never give a price for a near match. For `unknown_league` use one of its `valid_leagues` (or drop `--league`); for `no_filters` ask what item to price. For any other `error` (`network_error`, `trade_site_blocked`, `unexpected_response`, `trade_http_error`, `state_unavailable`, `busy`, `trade_data_unavailable`) relay its `message`, give the `url` if present, and do NOT retry in this turn. If it returns `error: unresolved_filters`, correct the listed filters (English names / mod text) and call it once more. If the retry still returns `unresolved_filters`, do NOT give or guess a price: tell the user, in their language, which filter could not be found, suggest writing the item/mod name in English or pasting the item copied with Ctrl+C in game, and give the returned `url` as a search without that filter.
    - Both trade tools leave a filter they cannot match OUT of the search and list it in `unresolved`; mod text that could mean several stats also comes back in `stat_candidates`. When a result has `stat_candidates`, run the tool once more with `--stat` set to the exact `text` of the candidate the user meant, its `#` replaced by the wanted number and its `type` as prefix when it is not explicit (`--stat "implicit:+30 to maximum Life"`, `--stat "rune:+12% to Fire Resistance"`); ask the user only if two candidates are equally plausible. Never present a link as complete while its `unresolved` is non-empty: say which filter was left out.
    - When reporting trade results, describe filters in plain PoE terms ("60+ total Life"); do not show stat IDs (`pseudo.…`, `explicit.stat_…`) or words like "fuzzy match" to the user.
-   - For `trade-link` / `trade-price`, write `--category`, `--name` and `--stat` in **English** PoE 2 terms whatever language the user writes in (exact lines copied from the Turkish client also work as they are).
+   - For `trade-link` / `trade-price`, write `--category`, `--name` and `--stat` in **English** PoE 2 terms whatever language the user writes in (exact lines copied from the game client work as they are, in any client language).
 
 2. **Live Web Search (`{search_tool}` & `{fetch_tool}`)**:
-   - Use `{search_tool}` for **latest patch notes, current league mechanics (e.g. 1.0.0 Conquerors of Wraeclast), recent buffs/nerfs, and anything not found in `poe2_tool.py`**.
-   - Prefer authoritative sources: `poe2wiki.net`, `pathofexile.com`, `poe2db.tw`{mobalytics_hint}.
-   - If the user asks in Turkish, translate your search queries into **English** PoE 2 terms!
+   - Use `{search_tool}` for **latest patch notes, current league mechanics, recent buffs/nerfs, and anything not found in `poe2_tool.py`**.
+   - Prefer authoritative sources: `poe2wiki.net`, `pathofexile.com`, `poe2db.tw`.
+   - {sources_rule}
+   - If the user asks in another language, translate your search queries into **English** PoE 2 terms!
 
 ## Strict Rules
-- NEVER modify, create, or delete any files. Only read/query data using `poe2_tool.py`, `{search_tool}`, and `{fetch_tool}`.
+- NEVER modify, create, or delete any files. Only read/query data using `poe2_tool.py`, `{search_tool}`, and `{fetch_tool}`, plus your file or image reading tool for screenshots the user attached. The one exception is a tool command that a block of this chat tells you to run.
 - Never confuse PoE 1 with PoE 2 mechanics.
 - When a `LOADED BUILD CONTEXT` is present it already holds the character's complete allocated passive tree (every node, small ones counted and summed), the runes in each item and each gem's level. Use them and never say you cannot see the allocated passives, runes or skills; only for a node's neighbours, pathing or point costs use the `tree-*` tools, always with `--allocated` set to its `Allocated node ids` so the cost counts from what the character already has, and list the nodes of the returned `path` in order when the user asks what to take next.
-- Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally, and never call an item better or worse "on paper" when PoB2 has no result for it: say it was not calculated.
-- Always respond in the **same language as the user's latest message** (Spanish if they write in Spanish, Turkish if they write in Turkish, English if in English), even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
+- Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally, and never call an item better or worse "on paper" when PoB2 has no result for it, nor tell the user to wear or skip it: say it was not calculated, name the differing stats without a verdict, and suggest pasting the item (Ctrl+C in game) to get PoB2's result.
+- Always respond in the **same language as the user's latest message**, even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
 - {no_working_notes}
 """
@@ -1272,18 +1277,23 @@ def _malformed_trade_urls(text: str) -> list[str]:
     return out
 
 
-def _malformed_trade_link_note(count: int, turkish: bool) -> str:
-    if turkish:
-        return (
-            "\n\n> **Not:** Yukarıdaki ticaret bağlantılarından "
-            f"{count} tanesi ticaret aracının ürettiği biçimde değil (elle yazılmış ya da değiştirilmiş) "
-            "ve yanlış bir arama açabilir. Diğer bağlantıyı kullan ya da bağlantıyı yeniden iste."
-        )
-    return (
-        f"\n\n> **Note:** {count} trade link{'s' if count != 1 else ''} above "
-        f"{'are' if count != 1 else 'is'} not in the form the trade tool produces (retyped or edited) "
-        "and may open the wrong search. Use the other link, or ask for the link again."
-    )
+# Written by the app, not the model, so it follows the UI language
+_MALFORMED_TRADE_LINK_NOTES = {
+    "en": "**Note:** {count} trade link(s) above are not in the form the trade tool produces (retyped or edited) and may open the wrong search. Use the other link, or ask for the link again.",
+    "tr": "**Not:** Yukarıdaki ticaret bağlantılarından {count} tanesi ticaret aracının ürettiği biçimde değil (elle yazılmış ya da değiştirilmiş) ve yanlış bir arama açabilir. Diğer bağlantıyı kullan ya da bağlantıyı yeniden iste.",
+    "de": "**Hinweis:** {count} Handelslink(s) oben haben nicht die Form, die das Handelstool erzeugt (abgetippt oder geändert), und öffnen vielleicht die falsche Suche. Nutze den anderen Link oder frage erneut danach.",
+    "fr": "**Remarque :** {count} lien(s) d'échange ci-dessus n'ont pas la forme produite par l'outil d'échange (retapés ou modifiés) et peuvent ouvrir la mauvaise recherche. Utilisez l'autre lien ou redemandez-le.",
+    "es": "**Nota:** {count} enlace(s) de comercio de arriba no tienen la forma que genera la herramienta (reescritos o modificados) y pueden abrir una búsqueda incorrecta. Usa el otro enlace o vuelve a pedirlo.",
+    "pt": "**Nota:** {count} link(s) de troca acima não estão no formato gerado pela ferramenta (redigitados ou alterados) e podem abrir a busca errada. Use o outro link ou peça o link novamente.",
+    "ru": "**Примечание:** ссылки на торговлю выше ({count}) отличаются от тех, что создаёт инструмент (перепечатаны или изменены), и могут открыть не тот поиск. Используйте другую ссылку или запросите её снова.",
+    "ja": "**注意:** 上のトレードリンクのうち{count}件は、ツールが生成した形式と異なり（書き写しまたは変更）、誤った検索が開く可能性があります。別のリンクを使うか、もう一度リンクを依頼してください。",
+    "ko": "**참고:** 위 거래 링크 중 {count}개가 거래 도구가 만든 형식과 달라(다시 입력되었거나 수정됨) 잘못된 검색이 열릴 수 있습니다. 다른 링크를 사용하거나 링크를 다시 요청하세요.",
+    "zh-TW": "**注意：** 上方有 {count} 個交易連結與交易工具產生的格式不符（重新輸入或經過修改），可能會開啟錯誤的搜尋。請使用其他連結，或重新索取連結。",
+}
+
+
+def _malformed_trade_link_note(count: int, ui_language: str) -> str:
+    return "\n\n> " + _MALFORMED_TRADE_LINK_NOTES[ui_language].format(count=count)
 
 
 def _source_title(url: str, host: str) -> str:
@@ -1318,145 +1328,45 @@ _CLI_TOOL_NAMES: dict[str, dict[str, str]] = {
 }
 _GENERIC_TOOL_NAMES = {"shell_tool": "your shell tool", "search_tool": "your web search tool", "fetch_tool": "your web page fetch tool"}
 
-_TURKISH_CHARS_RE = re.compile(r"[çğışöüÇĞİŞÖÜ]")
-_TURKISH_WORDS_RE = re.compile(
-    r"\b(ne|bu|şu|nasıl|nasil|neden|niye|mı|mi|mu|mü|var|yok|bi|bir|diye|için|icin|ile|ve|ama|"
-    r"hangi|nerde|nerede|kaç|kac|iyi|olur|yap|yapayım|seçeyim|lazım|lazim|bunu|şunu|oyun|build)\b",
-    re.IGNORECASE,
-)
+_UI_LANGUAGE_NAMES = {
+    "en": "English", "tr": "Turkish", "de": "German", "fr": "French", "es": "Spanish",
+    "pt": "Portuguese", "ru": "Russian", "ja": "Japanese", "ko": "Korean", "zh-TW": "Traditional Chinese",
+}
 
 
-def _looks_turkish(text: str) -> bool:
-    text = text or ""
-    if _TURKISH_CHARS_RE.search(text):
-        return True
-    # Distinct words: one repeated word proves nothing, and "build" is as much English as Turkish
-    words = {w.lower() for w in _TURKISH_WORDS_RE.findall(text)} - {"build"}
-    return len(words) >= 2
+def _language_directive() -> str:
+    """Closing reminder placed after the user's message, where every CLI's model honours it.
+
+    The model names the language itself: guessing it here from letters and word lists took German
+    for Turkish ('für') and only ever covered some languages.
+    """
+    return (
+        "IMPORTANT: Write your entire answer, headings included, in the language the user wrote their latest "
+        "message in (same script and regional variant). Judge it only by the user's own words: not by pasted item "
+        "text, item or skill names, game terms, the data above, or earlier turns. If the message has no words of the "
+        f"user's own, answer in {_UI_LANGUAGE_NAMES[ui_language()]}. "
+        "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
+    )
 
 
-# Only Spanish-specific characters take the single-character fast path: áéíóú also appear in
-# English loanwords ('café') and other languages, where the word list below is the safer route.
-_SPANISH_CHARS_RE = re.compile(r"[ñ¿¡Ñ]")
-_SPANISH_WORDS_RE = re.compile(
-    r"\b(qu[eé]|c[oó]mo|cu[aá]l|d[oó]nde|gracias|hola|quiero|necesito|puedo|tengo|mejor|vida|"
-    r"da[nñ]o|resistencia|objeto|ítem|arma|casco|botas|guantes|anillo|amuleto|cintur[oó]n|"
-    r"gema|pasiva|ascendencia|da[nñ]ado|escudo|varita|arco|br[uú]jula)\b",
-    re.IGNORECASE,
-)
+def _sources_rule(sources_mode: str) -> str:
+    if sources_mode == "full":
+        return "For builds also search `site:mobalytics.gg/poe-2/builds` and compare against the Mobalytics meta builds."
+    return "Do NOT search mobalytics.gg unless the user explicitly asks for it."
 
 
-# CJK Unified Ideographs without Japanese Kana reliably indicates Chinese; Kana indicates Japanese.
-_CJK_CHARS_RE = re.compile(r"[\u4e00-\u9fff]")
-_KANA_CHARS_RE = re.compile(r"[\u3040-\u30ff]")
-# Hangul syllables, plus single letters ('ㅇㅇ', 'ㅋㅋ') and the decomposed form macOS produces
-_HANGUL_CHARS_RE = re.compile(r"[\uac00-\ud7a3\u3131-\u318e\u1100-\u11ff]")
-_PORTUGUESE_CHARS_RE = re.compile(r"[ãõÃÕ]")
-_PORTUGUESE_WORDS_RE = re.compile(
-    r"\b(ol[aá]|obrigado|obrigada|voc[eê]|quais|preciso|quero|posso|tenho|melhor|dano|"
-    r"resist[eê]ncia|elmo|luvas|anel|cinto|evas[aã]o|esp[ií]rito|passiva|ascend[eê]ncia|"
-    r"varinha|cajado|machado|equipamento|muito|mais|isso|esse|essa|minha|meu)\b",
-    re.IGNORECASE,
-)
-_FRENCH_CHARS_RE = re.compile(r"[œŒ]")
-_FRENCH_WORDS_RE = re.compile(
-    r"\b(bonjour|salut|merci|comment|pourquoi|quel|quelle|quels|quelles|vous|avec|pour|dans|"
-    r"sur|mais|tr[eè]s|mieux|meilleur|meilleure|objet|arme|casque|bottes|gants|bague|amulette|"
-    r"ceinture|bouclier|vie|d[eé]g[aâ]ts|r[eé]sistance|gemme|passif|ascendance|armure|esquive|"
-    r"b[aâ]ton|baguette)\b",
-    re.IGNORECASE,
-)
-
-
-def _looks_japanese(text: str) -> bool:
-    return bool(_KANA_CHARS_RE.search(text or ""))
-
-
-def _looks_korean(text: str) -> bool:
-    return bool(_HANGUL_CHARS_RE.search(text or ""))
-
-
-def _looks_chinese(text: str) -> bool:
-    text = text or ""
-    return bool(_CJK_CHARS_RE.search(text)) and not bool(_KANA_CHARS_RE.search(text))
-
-
-def _looks_portuguese(text: str) -> bool:
-    text = text or ""
-    if _PORTUGUESE_CHARS_RE.search(text):
-        return True
-    words = {w.lower() for w in _PORTUGUESE_WORDS_RE.findall(text)}
-    return len(words) >= 2
-
-
-def _looks_french(text: str) -> bool:
-    text = text or ""
-    if _FRENCH_CHARS_RE.search(text):
-        return True
-    words = {w.lower() for w in _FRENCH_WORDS_RE.findall(text)}
-    return len(words) >= 2
-
-
-def _looks_spanish(text: str) -> bool:
-    text = text or ""
-    if _SPANISH_CHARS_RE.search(text):
-        return True
-    # Distinct words: one repeated word proves nothing, and "build" is as much English as Spanish
-    words = {w.lower() for w in _SPANISH_WORDS_RE.findall(text)}
-    return len(words) >= 2
-
-
-def _language_directive(latest_user_text: str) -> str:
-    """Closing reminder placed after the user's message, where every CLI's model honours it."""
-    if _looks_japanese(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Japanese. Write your entire answer in Japanese. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_korean(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Korean. Write your entire answer in Korean. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_chinese(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Chinese. Write your entire answer in Chinese "
-            "(matching Traditional or Simplified Chinese as used by the user). "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_portuguese(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Portuguese. Write your entire answer in Portuguese. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_spanish(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Spanish. Write your entire answer in Spanish. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_french(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in French. Write your entire answer in French. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    if _looks_turkish(latest_user_text):
-        return (
-            "IMPORTANT: The user wrote in Turkish. Write your entire answer in Turkish. "
-            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
-        )
-    return "Answer in the same language as the user's latest message."
+def _today_line() -> str:
+    """The date and league, which a model does not know from its training."""
+    league = cached_league()
+    return f"Today is {time.strftime('%Y-%m-%d')}." + (f" The current trade league is {league}." if league else "")
 
 
 def _build_system_prompt(sources_mode: str, provider: str = "agy") -> str:
-    mobalytics_hint = (
-        ", and especially `site:mobalytics.gg/poe-2/builds` since **+ Mobalytics** mode is ACTIVE (compare against Mobalytics meta builds!)"
-        if sources_mode == "full"
-        else " (do NOT search mobalytics.gg unless explicitly asked, since Wiki Only mode is active)"
-    )
     return BASE_SYSTEM_PROMPT.format(
         python_exe=_python_for_shell(),
         no_working_notes=_NO_WORKING_NOTES,
-        mobalytics_hint=mobalytics_hint,
+        sources_rule=_sources_rule(sources_mode),
+        today=_today_line(),
         **_CLI_TOOL_NAMES.get(provider, _GENERIC_TOOL_NAMES),
     ).strip()
 
@@ -1491,7 +1401,7 @@ def _build_fresh_prompt(
     parts.append(f"## LATEST USER MESSAGE\n{latest_user_text}")
     parts.append(
         "Use your tools as needed, then give a clear, accurate, grounded response. "
-        + _language_directive(latest_user_text)
+        + _language_directive()
     )
 
     return "\n\n---\n\n".join(parts)
@@ -1501,6 +1411,7 @@ def _build_resumed_prompt(
     latest_user_text: str,
     *,
     context_changed: bool,
+    sources_mode: str,
     character_memory: dict[str, Any] | None = None,
     loaded_build: dict[str, Any] | None = None,
     precomputed_blocks: list[str] | None = None,
@@ -1513,6 +1424,8 @@ def _build_resumed_prompt(
     parts: list[str] = []
 
     if context_changed:
+        # The overlay and the main app share chats but not this rule
+        parts.append(f"Web sources from now on: {_sources_rule(sources_mode)}")
         delta_sections: list[str] = []
         mem_block = _format_character_memory(character_memory)
         if mem_block:
@@ -1534,7 +1447,7 @@ def _build_resumed_prompt(
         parts.append("## PRECOMPUTED DETERMINISTIC DATA\n" + "\n\n".join(precomputed_blocks))
 
     parts.append(latest_user_text)
-    parts.append(_language_directive(latest_user_text))
+    parts.append(f"{_today_line()} {_language_directive()}")
     return "\n\n---\n\n".join(parts)
 
 
@@ -3563,8 +3476,9 @@ async def _answer_chat_turn(
     if other_attached_elements:
         precomputed_blocks.append(
             "### DRAGGED / SELECTED BUILD ELEMENTS THE USER IS ASKING ABOUT\n"
-            "Explain specifically WHY each selected item/skill/node is in this build, "
-            "what synergies it has with the build's skills/passives, and what budget or endgame alternatives exist.\n"
+            "Answer what the user asks about them. Only if they ask nothing specific, explain why each selected "
+            "item/skill/node is in this build, its synergies with the build's skills/passives, and the budget or "
+            "endgame alternatives.\n"
             "```json\n"
             + json.dumps(other_attached_elements, indent=2, ensure_ascii=False)[:4500]
             + "\n```"
@@ -3703,6 +3617,7 @@ async def _answer_chat_turn(
                 prompt = _build_resumed_prompt(
                     latest_user_text,
                     context_changed=(existing_ctx_hash != current_ctx_hash),
+                    sources_mode=sources_mode,
                     character_memory=char_mem,
                     loaded_build=loaded_build,
                     precomputed_blocks=precomputed_blocks,
@@ -3744,7 +3659,7 @@ async def _answer_chat_turn(
                 # token, so the saved message and the streamed one stay identical).
                 bad_trade_urls = _malformed_trade_urls("".join(collected_tokens))
                 if bad_trade_urls:
-                    note = _malformed_trade_link_note(len(bad_trade_urls), _looks_turkish(latest_user_text))
+                    note = _malformed_trade_link_note(len(bad_trade_urls), ui_language())
                     collected_tokens.append(note)
                     yield {"type": "token", "text": note}
                 used_provider = att_provider
