@@ -168,6 +168,17 @@ def test_a_skill_from_a_weapon_or_item_takes_supports_but_is_no_gem_to_find(monk
     assert names(name="Bow Shot") == names(name="Of An Item") == []
 
 
+def test_a_skill_from_the_passive_tree_takes_supports_but_is_no_gem_to_find(monkeypatch):
+    tree_skill = {"name": "Time Stop", "support": False, "types": ["Spell", "Projectile"], "from_tree": True}
+    same_name = {"name": "Spark", "support": False, "types": ["Attack"], "from_tree": True}
+    monkeypatch.setattr(pob_gems, "load_gems", lambda: [tree_skill, same_name, *GEMS])
+    names = lambda **kw: [g["name"] for g in pob_gems.search_gems(**kw)["gems"]]  # noqa: E731
+    assert names(for_skill="Time Stop") == ["Either", "No Attacks"]
+    assert names(for_skill="Spark") == ["Either", "No Attacks"]  # the gem, not the tree's skill
+    assert names(name="Time Stop") == []
+    assert names(name="Spark") == ["Spark"]
+
+
 def test_gem_list_is_kept_until_pob2_changes(monkeypatch, tmp_path: Path):
     (tmp_path / "Data" / "Skills").mkdir(parents=True)
     gems_lua = tmp_path / "Data" / "Gems.lua"
@@ -194,6 +205,7 @@ def test_real_pob2_describes_its_gems():
     finally:
         engine.shutdown()
     arrow, rapid = gems["Lightning Arrow"], gems["Rapid Attacks I"]
+    assert gems["Time Freeze"].get("from_tree") and not arrow.get("from_tree")
     assert any("Attack Speed" in line for line in rapid["effects"])
     assert pob_gems.can_support(rapid, arrow) and not pob_gems.can_support(rapid, gems["Spark"])
     json.dumps(gems)

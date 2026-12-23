@@ -197,14 +197,15 @@ class PobEngine:
             lines.put(line)
         lines.put(None)
 
-    def _stderr_reader(self, proc: subprocess.Popen[str]) -> None:
+    @staticmethod
+    def _stderr_reader(proc: subprocess.Popen[str], tail: collections.deque[str]) -> None:
         """Log what the worker (or PoB2's Lua) writes to stderr instead of throwing it away."""
         if proc.stderr is None:
             return
         for line in proc.stderr:
             line = line.rstrip()
             if line:
-                self._stderr_tail.append(line)
+                tail.append(line)
                 logger.info("PoB2 worker stderr: %s", line[:500])
 
     def _fail(self, kind: str, message: object) -> None:
@@ -232,7 +233,7 @@ class PobEngine:
             raise PobEngineError("Path of Building 2 is not installed")
         self._lines = queue.Queue()
         self._loaded_key = None
-        self._stderr_tail.clear()
+        self._stderr_tail = collections.deque(maxlen=20)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
             [sys.executable, str(WORKER), str(install)],
@@ -246,7 +247,7 @@ class PobEngine:
             creationflags=creationflags,
         )
         threading.Thread(target=self._reader, args=(self._proc, self._lines), daemon=True).start()
-        threading.Thread(target=self._stderr_reader, args=(self._proc,), daemon=True).start()
+        threading.Thread(target=self._stderr_reader, args=(self._proc, self._stderr_tail), daemon=True).start()
         try:
             ready = self._read_json(BOOT_TIMEOUT_S)
         except PobEngineError as exc:

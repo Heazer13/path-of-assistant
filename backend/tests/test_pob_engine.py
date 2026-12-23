@@ -611,3 +611,15 @@ def test_the_end_of_a_worker_is_not_read_as_the_end_of_the_next_one(monkeypatch,
         assert engine._request({"op": "x"}, 10) == {"ok": True}
         engine.shutdown()
     assert engine.paused_for_s() == 0
+
+
+def test_late_stderr_of_an_old_worker_stays_out_of_the_next_ones_error():
+    class OldWorker:
+        stderr = ["old trouble\n"]
+
+    engine = pob_engine_mod.PobEngine()
+    old_tail = engine._stderr_tail
+    engine._stderr_tail = type(old_tail)(maxlen=20)  # a new worker has started
+    engine._stderr_reader(OldWorker(), old_tail)
+    assert list(old_tail) == ["old trouble"]
+    assert list(engine._stderr_tail) == []

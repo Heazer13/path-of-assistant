@@ -632,7 +632,8 @@ function poa_gems()
 			local entry = {
 				id = id, name = gem.name, support = support, type = gem.gemType, tags = gem.tagString,
 				tier = gem.Tier, weapon = gem.weaponRequirements, description = effect.description,
-				from_item = effect.fromItem and true or nil, lineage = effect.isLineage and true or nil,
+				from_item = effect.fromItem and true or nil, from_tree = effect.fromTree and true or nil,
+				lineage = effect.isLineage and true or nil,
 				legacy = (gem.legacy or effect.legacy) and true or nil, hidden = effect.hidden and true or nil,
 				str = gem.reqStr, dex = gem.reqDex, int = gem.reqInt, max_level = maxLevel,
 				effects = gemEffectLines(gem, 1, 0),

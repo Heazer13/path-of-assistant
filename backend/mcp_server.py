@@ -711,7 +711,11 @@ async def poe2_import_local_pob(
 async def poe2_search_gems(
     name: Annotated[str | None, Field(description="Part of the gem name in English, e.g. 'Rapid Attacks'.")] = None,
     for_skill: Annotated[
-        str | None, Field(description="Exact skill gem name, e.g. 'Lightning Arrow': only the supports that fit it are returned.")
+        str | None,
+        Field(
+            description="Exact skill name, e.g. 'Lightning Arrow' (a gem, or a skill from a weapon, item or the passive tree): "
+            "only the supports that fit it are returned."
+        ),
     ] = None,
     query: Annotated[
         str | None, Field(description="English words that must all be in the gem's name, tags or effect text, e.g. 'attack speed'.")
