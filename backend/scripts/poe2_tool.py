@@ -114,7 +114,7 @@ def main() -> None:
 
     p_gm = sub.add_parser("gems", help="Skill and support gems from the installed Path of Building 2")
     p_gm.add_argument("--name", default=None)
-    p_gm.add_argument("--for-skill", default=None, help="Only the supports that fit this skill gem")
+    p_gm.add_argument("--for-skill", default=None, help="Only the supports that fit this skill (a gem, or a skill from a weapon, item or the passive tree)")
     p_gm.add_argument("--query", default=None, help="Words that must all be in the gem's text")
     p_gm.add_argument("--type", default="all", choices=["all", "skill", "support"])
     p_gm.add_argument("--limit", type=int, default=40)
