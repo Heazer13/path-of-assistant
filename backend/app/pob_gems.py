@@ -102,15 +102,17 @@ def search_gems(
     gems = load_gems()
     if gems is None:
         return {"error": "Path of Building 2 is not available, so there is no gem list. Use `wiki-search` instead."}
-    found = [g for g in gems if not g.get("legacy") and not g.get("hidden") and not g.get("from_item")]
+    usable = [g for g in gems if not g.get("legacy") and not g.get("hidden")]
+    found = [g for g in usable if not g.get("from_item")]
     out: dict[str, Any] = {"source": "Path of Building 2"}
     if for_skill:
         wanted = for_skill.strip().lower()
-        skills = [g for g in found if not g.get("support")]
+        # A weapon's own attack or a skill from an item takes supports too; a real gem of that name goes first.
+        skills = sorted((g for g in usable if not g.get("support")), key=lambda g: bool(g.get("from_item")))
         skill = next((g for g in skills if g["name"].lower() == wanted), None)
         if skill is None:
             near = [g["name"] for g in skills if wanted in g["name"].lower()][:10]
-            return {"error": f"No skill gem named '{for_skill}'.", "similar": near}
+            return {"error": f"No skill named '{for_skill}'.", "similar": near}
         found = [g for g in found if g.get("support") and can_support(g, skill)]
         out["for_skill"] = skill["name"]
         out["note"] = (

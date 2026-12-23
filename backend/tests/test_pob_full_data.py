@@ -157,6 +157,17 @@ def test_supports_follow_pob2s_type_rules(monkeypatch):
     assert limited["total"] == 4 and limited["more_names"] == ["Either", "No Attacks", "Not Spells"]
 
 
+def test_a_skill_from_a_weapon_or_item_takes_supports_but_is_no_gem_to_find(monkeypatch):
+    bow_shot = {"name": "Bow Shot", "support": False, "types": ["Attack", "Projectile"], "from_item": True}
+    same_name = {"name": "Spark", "support": False, "types": ["Attack"], "from_item": True}
+    item_support = {"name": "Of An Item", "support": True, "require": [], "from_item": True}
+    monkeypatch.setattr(pob_gems, "load_gems", lambda: [bow_shot, same_name, item_support, *GEMS])
+    names = lambda **kw: [g["name"] for g in pob_gems.search_gems(**kw)["gems"]]  # noqa: E731
+    assert names(for_skill="Bow Shot") == ["Rapid Attacks I", "Either", "Not Spells"]
+    assert names(for_skill="Spark") == ["Either", "No Attacks"]  # the gem, not the item's skill
+    assert names(name="Bow Shot") == names(name="Of An Item") == []
+
+
 def test_gem_list_is_kept_until_pob2_changes(monkeypatch, tmp_path: Path):
     (tmp_path / "Data" / "Skills").mkdir(parents=True)
     gems_lua = tmp_path / "Data" / "Gems.lua"
