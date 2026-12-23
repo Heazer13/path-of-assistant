@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_mod
+import app.pob_engine as pob_engine_mod
 from app.item_compare import character_impact_from_pob, compare_item_against_build
 from app.pob_engine import PobEngine, find_pob2_install
 from app.pob_parser import cache_build_xml, read_build_xml
@@ -596,3 +597,17 @@ def test_real_pob2_install_compares_items_by_minion_dps():
         assert audit["slots"][0]["without"]["MinionDPS"] == pytest.approx(impact["dps_before"], abs=0.1)
     finally:
         engine.shutdown()
+
+
+def test_the_end_of_a_worker_is_not_read_as_the_end_of_the_next_one(monkeypatch, tmp_path):
+    """It paused every calculation for ten minutes when PoB2 was started again right after it had stopped."""
+    worker = tmp_path / "worker.py"
+    worker.write_text('import sys\nprint(\'{"ready": true}\', flush=True)\nfor _ in sys.stdin: print(\'{"ok": true}\', flush=True)\n')
+    monkeypatch.setattr(pob_engine_mod, "WORKER", worker)
+    monkeypatch.setattr(pob_engine_mod, "find_pob2_install", lambda: tmp_path)
+    engine = pob_engine_mod.PobEngine()
+    for _ in range(8):
+        engine._ensure_started()
+        assert engine._request({"op": "x"}, 10) == {"ok": True}
+        engine.shutdown()
+    assert engine.paused_for_s() == 0

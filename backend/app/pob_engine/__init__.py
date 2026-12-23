@@ -189,11 +189,13 @@ class PobEngine:
         self._stderr_tail: collections.deque[str] = collections.deque(maxlen=20)
 
     # -- process management -------------------------------------------------
-    def _reader(self, proc: subprocess.Popen[str]) -> None:
+    @staticmethod
+    def _reader(proc: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
+        """Each worker has its own queue: the end of an old one must not read as the end of the next."""
         assert proc.stdout is not None
         for line in proc.stdout:
-            self._lines.put(line)
-        self._lines.put(None)
+            lines.put(line)
+        lines.put(None)
 
     def _stderr_reader(self, proc: subprocess.Popen[str]) -> None:
         """Log what the worker (or PoB2's Lua) writes to stderr instead of throwing it away."""
@@ -243,7 +245,7 @@ class PobEngine:
             errors="replace",
             creationflags=creationflags,
         )
-        threading.Thread(target=self._reader, args=(self._proc,), daemon=True).start()
+        threading.Thread(target=self._reader, args=(self._proc, self._lines), daemon=True).start()
         threading.Thread(target=self._stderr_reader, args=(self._proc,), daemon=True).start()
         try:
             ready = self._read_json(BOOT_TIMEOUT_S)
