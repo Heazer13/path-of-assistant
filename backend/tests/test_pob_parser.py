@@ -1,6 +1,8 @@
 import asyncio
 import base64
 import zlib
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_mod
+import app.pob_engine as pob_engine_mod
 import app.pob_parser as pob_parser
 from app.agent import _format_compact_build
 from app.pob_parser import decode_pob_xml, parse_pob_xml
@@ -380,6 +383,26 @@ def test_a_wiki_that_stays_down_is_asked_twice_at_most(monkeypatch, status, requ
     asyncio.run(pob_parser._enrich_pob_icons(build))
     assert build["variants"][0]["items"][0]["icon_url"] == ""
     assert len(asked) == requests
+
+
+def test_sync_finds_native_macos_pob2_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(pob_parser, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(pob_engine_mod, "find_pob2_install", lambda: None)
+    for name in ("POB2_BUILDS_DIR", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(main_mod, "session_store", SessionStore(db_path=tmp_path / "sessions.db"))
+
+    builds = tmp_path / "Library" / "Application Support" / "Path of Building (PoE2)" / "Builds"
+    builds.mkdir(parents=True)
+    build = builds / "Example.xml"
+    build.write_text('<PathOfBuilding2><Build level="12" className="Ranger"/></PathOfBuilding2>', encoding="utf-8")
+
+    response = TestClient(main_mod.app).post("/api/pob/sync-local", json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["local_file"] == str(build.resolve())
+    assert response.json()["class_name"] == "Ranger"
+    assert response.json()["level"] == "12"
 
 
 def test_a_sync_during_a_wiki_outage_keeps_the_pictures(tmp_path, monkeypatch):

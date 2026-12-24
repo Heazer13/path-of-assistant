@@ -1047,6 +1047,10 @@ def find_local_pob2_builds() -> list[dict[str, Any]]:
     if custom_dir:
         candidate_dirs.append(Path(os.path.expandvars(custom_dir)).expanduser())
 
+    # Native PoB2 on macOS stores saves in Application Support, not Documents or the app bundle.
+    if sys.platform == "darwin":
+        candidate_dirs.append(home / "Library" / "Application Support" / "Path of Building (PoE2)" / "Builds")
+
     # Real Windows Documents folder(s) (handles Turkish 'Belgeler', German 'Dokumente', OneDrive, etc.)
     for docs_dir in _get_windows_documents_dirs():
         candidate_dirs.append(docs_dir / "Path of Building (PoE2)" / "Builds")
